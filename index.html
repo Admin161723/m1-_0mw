@@ -569,42 +569,33 @@ function soon(msg){ toast(msg || 'به‌زودی'); }
 const SUPA_URL = "https://xhvyffbiafogekqxledq.supabase.co";
 const SUPA_KEY = "sb_publishable_zenVeKxuhtoy96iEN8l7wA_SBf3B3k5";
 function faNum(n){ return Number(n).toLocaleString("fa-IR"); }
-let onlineN = null;
-function renderOnline(){ if(onlineN===null) return; document.querySelectorAll(".online-num").forEach(el => el.textContent = faNum(onlineN)); }
+let gameN = null;
+function renderOnline(){ if(gameN===null) return; document.querySelectorAll(".online-num").forEach(el => el.textContent = faNum(gameN)); }
 (function(){
-  const keys = new Set();
-  let ws, ref = 0, hb, joined = false;
+  let ws, ref = 0, hb;
   function send(topic, event, payload){ ref++; try{ ws.send(JSON.stringify({topic:topic,event:event,payload:payload,ref:String(ref)})); }catch(e){} }
-  function applyState(obj){
-    keys.clear();
-    if(obj){ for(const k in obj){ if(k!=="meta" && k!=="website") keys.add(k); } }
-    onlineN = keys.size; renderOnline();
-  }
+  function pick(metas){ if(!metas || !metas.length) return null; const m = metas[metas.length-1]; return typeof m.players === "number" ? m.players : 0; }
+  function applyState(obj){ gameN = pick(obj && obj.gameserver ? obj.gameserver.metas : null); renderOnline(); }
   function applyDiff(p){
     if(!p) return;
-    if(p.joins){ for(const k in p.joins){ if(k!=="meta" && k!=="website") keys.add(k); } }
-    if(p.leaves){ for(const k in p.leaves) keys.delete(k); }
-    onlineN = keys.size; renderOnline();
+    if(p.leaves && p.leaves.gameserver) gameN = null;
+    if(p.joins && p.joins.gameserver) gameN = pick(p.joins.gameserver.metas);
+    renderOnline();
   }
   function connect(){
-    try{ ws = new WebSocket(SUPA_URL.replace("https://","wss://") + "/realtime/v1/websocket?apikey=" + SUPA_KEY + "&vsn=1.0.0&access_token=" + SUPA_KEY); }
+    try{ ws = new WebSocket(SUPA_URL.replace("https://","wss://") + "/realtime/v1/websocket?apikey=" + SUPA_KEY + "&vsn=1.0.0"); }
     catch(e){ setTimeout(connect, 5000); return; }
     ws.onopen = function(){
-      send("realtime:online","phx_join",{config:{broadcast:{self:false,private:false},presence:{key:"website"},postgres_changes:[]},access_token:SUPA_KEY});
+      send("realtime:gamestats","phx_join",{config:{broadcast:{self:false,private:false},presence:{key:"viewer"},postgres_changes:[]}});
       hb = setInterval(function(){ send("phoenix","heartbeat",{}); }, 25000);
     };
     ws.onmessage = function(ev){
       let m; try{ m = JSON.parse(ev.data); }catch(e){ return; }
-      if(m.event==="phx_reply"){
-        if(m.payload && m.payload.status==="ok"){
-          if(!joined && m.ref==="1"){ joined = true; send("realtime:online","presence",{type:"presence",event:"track",payload:{}}); }
-        }else if(!joined){ try{ ws.close(); }catch(e){} }
-        return;
-      }
-      if(m.event==="presence_state"){ applyState(m.payload && m.payload.presence ? m.payload.presence : m.payload); send("realtime:online","presence",{type:"presence",event:"untrack",payload:{}}); return; }
-      if(m.event==="presence_diff"){ applyDiff(m.payload); return; }
+      if(m.topic !== "realtime:gamestats") return;
+      if(m.event === "presence_state"){ applyState(m.payload && m.payload.presence ? m.payload.presence : m.payload); return; }
+      if(m.event === "presence_diff"){ applyDiff(m.payload); return; }
     };
-    ws.onclose = function(){ clearInterval(hb); joined = false; keys.clear(); onlineN = null; setTimeout(connect, 5000); };
+    ws.onclose = function(){ clearInterval(hb); gameN = null; renderOnline(); setTimeout(connect, 5000); };
     ws.onerror = function(){ try{ ws.close(); }catch(e){} };
   }
   connect();
